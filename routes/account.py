@@ -1,5 +1,3 @@
-from pickle import dumps, loads
-from base64 import b64encode, b64decode
 import json
 from uuid import uuid4
 
@@ -102,28 +100,34 @@ def toggle_darkmode():
     preferences = g.preferences
     preferences['mode'] = 'light' if preferences['mode'] == 'dark' else 'dark'
 
-    response.set_cookie('preferences', b64encode(dumps(preferences)).decode())
+    # The cookie is written in after_request from g.preferences.
     return response
 
 
-default_preferences = {'mode': 'light'}
+ALLOWED_MODES = ('light', 'dark')
+DEFAULT_MODE = 'light'
 
 
 @app.before_request
 def before_request():
-    preferences = request.cookies.get('preferences')
-    if preferences is None:
-        preferences = default_preferences
-    else:
-        preferences = loads(b64decode(preferences))
+    # The cookie is untrusted client input: accept only an allow-listed
+    # value and fall back to the default for anything else (including
+    # legacy base64-pickle cookies), without deserializing it.
+    mode = request.cookies.get('preferences')
+    if mode not in ALLOWED_MODES:
+        mode = DEFAULT_MODE
 
-    g.preferences = preferences
+    g.preferences = {'mode': mode}
 
 
 @app.after_request
 def after_request(response: Response) -> Response:
-    if request.cookies.get('preferences') is None:
-        preferences = default_preferences
+    mode = g.get('preferences', {}).get('mode', DEFAULT_MODE)
+    if request.cookies.get('preferences') != mode:
+        # Plain allow-listed string only; never a serialized object.
         response.set_cookie('preferences',
-                            b64encode(dumps(preferences)).decode())
+                            mode,
+                            httponly=True,
+                            samesite='Lax',
+                            secure=request.is_secure)
     return response
